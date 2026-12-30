@@ -8,7 +8,7 @@ use log::{debug, error, info};
 use transcribe_cpp::StreamOptions;
 
 use super::chunked::{ChunkSetup, ChunkedDecode, PendingSetup};
-use super::policy::LiveDecode;
+use super::policy::{live_drafts, LiveDecode};
 use super::{
     emit_stream_text, join_chunks, lock_perf, PreviewScript, RunOutcome, RunSetup,
     StreamFinalizeReply, StreamPerf, TranscriptionManager,
@@ -61,7 +61,12 @@ impl<'a> LiveSession<'a> {
             LiveDecode::Chunked => {
                 info!("Live long-form chunking started (model '{}')", model_id);
                 let backend = settings.vad_backend;
-                LiveDecoder::Chunked(Box::new(ChunkedDecode::new(
+                let drafts = live_drafts(
+                    model_id,
+                    settings.overlay_style,
+                    settings.long_form_chunking,
+                );
+                let mut chunks = Box::new(ChunkedDecode::new(
                     tm,
                     tm.engine.cancel_mark(),
                     ChunkSetup::Pending(Box::new(PendingSetup {
@@ -71,7 +76,13 @@ impl<'a> LiveSession<'a> {
                     })),
                     model_id,
                     backend,
-                )))
+                ));
+                if drafts {
+                    chunks.show_drafts();
+                    // Keeps the live overlay up while the result is finished.
+                    tm.stream_active.store(true, Ordering::Release);
+                }
+                LiveDecoder::Chunked(chunks)
             }
         };
         Some(Self { decoder })
@@ -81,6 +92,14 @@ impl<'a> LiveSession<'a> {
         match &mut self.decoder {
             LiveDecoder::Stream(stream, _) => stream.feed(pcm),
             LiveDecoder::Chunked(chunks) => chunks.push(pcm),
+        }
+    }
+
+    /// Shows a draft of the newest audio if one is due. A stream has its own
+    /// preview.
+    pub(super) fn draft(&mut self, paused: bool) {
+        if let LiveDecoder::Chunked(chunks) = &mut self.decoder {
+            chunks.draft(paused);
         }
     }
 

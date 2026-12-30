@@ -117,6 +117,12 @@ fn show_main_window(app: &AppHandle) {
         if let Err(e) = main_window.show() {
             log::error!("Failed to show webview window: {}", e);
         }
+        // With a tray icon the app lives there, so its window stays off the
+        // taskbar. Without one the taskbar is the only way back to it.
+        #[cfg(target_os = "windows")]
+        if let Err(e) = main_window.set_skip_taskbar(tray::tray_enabled_for(app)) {
+            log::error!("Failed to update the taskbar button: {}", e);
+        }
         if let Err(e) = main_window.set_focus() {
             log::error!("Failed to focus webview window: {}", e);
         }
@@ -613,8 +619,24 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
                 return 1;
             }
         }
+        if args.simulate_live {
+            tm.start_stream();
+            let router = tm.stream_router();
+            let begun = Instant::now();
+            for (n, frame) in samples.chunks(480).enumerate() {
+                let due = std::time::Duration::from_millis(30 * (n as u64 + 1));
+                std::thread::sleep(due.saturating_sub(begun.elapsed()));
+                router.feed(frame);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(args.simulate_pause));
+        }
         let t = Instant::now();
-        match tm.transcribe(samples.clone()) {
+        let result = if args.simulate_live {
+            tm.transcribe_recording(samples.clone()).map(|t| t.text)
+        } else {
+            tm.transcribe(samples.clone())
+        };
+        match result {
             Ok(out) => text = out,
             Err(e) => {
                 eprintln!("error: transcribe failed: {}", e);
@@ -1020,7 +1042,7 @@ pub fn run(cli_args: CliArgs) {
             // for portable mode (redirects WebView2 cache to portable Data dir)
             let mut win_builder =
                 tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("/".into()))
-                    .title("Handy")
+                    .title("My STT")
                     .inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
                     .min_inner_size(utils::MAIN_WINDOW_SIZE.0, utils::MAIN_WINDOW_SIZE.1)
                     .resizable(true)
@@ -1179,6 +1201,16 @@ pub fn run(cli_args: CliArgs) {
                         log::error!("Failed to set activation policy: {}", e);
                     }
                 }
+            }
+            // Minimized without a taskbar button, the window would be left as a
+            // stub above the taskbar: send it to the tray, as closing does.
+            #[cfg(target_os = "windows")]
+            tauri::WindowEvent::Resized(_)
+                if window.label() == "main"
+                    && tray::tray_enabled_for(window.app_handle())
+                    && window.is_minimized().unwrap_or(false) =>
+            {
+                let _ = window.hide();
             }
             tauri::WindowEvent::ThemeChanged(theme) => {
                 log::info!("Theme changed to: {:?}", theme);

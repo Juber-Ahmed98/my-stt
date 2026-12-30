@@ -61,6 +61,15 @@ pub struct CliArgs {
     #[arg(long, value_name = "N")]
     pub repeat: Option<usize>,
 
+    /// With --transcribe-file, feed the file in at speaking speed as a
+    /// recording would be, and time only the wait after it ends.
+    #[arg(long)]
+    pub simulate_live: bool,
+
+    /// With --simulate-live, the pause before the key is released, in ms.
+    #[arg(long, value_name = "MS", default_value_t = 0)]
+    pub simulate_pause: u64,
+
     /// Emit --transcribe-file results as JSON.
     #[arg(long)]
     pub json: bool,

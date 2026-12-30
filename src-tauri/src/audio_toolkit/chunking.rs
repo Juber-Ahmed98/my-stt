@@ -20,9 +20,11 @@ use super::vad::SpeechScorer;
 
 const RATE: usize = constants::WHISPER_SAMPLE_RATE as usize;
 
-const TARGET_SECONDS: f64 = 30.0;
+/// Upstream aims for 30 s with a 40 s limit. Shorter chunks leave less to decode
+/// when a recording stops, and keep the live drafts quick.
+const TARGET_SECONDS: f64 = 15.0;
 /// Audio up to this many samples is decoded in one piece; longer audio is cut.
-const MAX_CHUNK_SAMPLES: usize = 40 * RATE;
+const MAX_CHUNK_SAMPLES: usize = 20 * RATE;
 const MIN_CHUNK_SAMPLES: usize = 5 * RATE;
 /// Live, a cut is only final once this much audio past its window is scored:
 /// then no cut it allows can leave a short rest, so live cuts match the plan
@@ -118,9 +120,9 @@ fn cut_candidates(segments: &[Range<usize>], samples: usize) -> Vec<CutCandidate
 }
 
 /// Greedy, left to right from `from`: each cut is the best-scoring pause
-/// 5-40 s after the previous one, preferring long pauses near 30 s and ones
-/// that leave at least 5 s after them. With no pause, it is a hard cut at 40 s,
-/// or halfway when that would leave under 5 s. Audio of 40 s or less is never
+/// 5-20 s after the previous one, preferring long pauses near 15 s and ones
+/// that leave at least 5 s after them. With no pause, it is a hard cut at 20 s,
+/// or halfway when that would leave under 5 s. Audio of 20 s or less is never
 /// cut. `candidates` must be in order.
 fn plan_cuts(candidates: &[CutCandidate], samples: usize, from: usize) -> Vec<usize> {
     let mut cuts = Vec::new();
@@ -217,6 +219,17 @@ impl Chunker {
         self.len
     }
 
+    /// Audio pushed but not in a chunk yet.
+    pub fn pending(&self) -> &[f32] {
+        &self.pending
+    }
+
+    /// Whether finishing now would cut the pending audio instead of making it
+    /// one chunk.
+    pub fn cuts_at_finish(&self) -> bool {
+        !self.uncut && self.len - self.start > MAX_CHUNK_SAMPLES
+    }
+
     /// Adds audio. Returns the chunks whose cuts this made certain, in order.
     /// A whole clip pushed at once is moved in, not copied.
     pub fn push(&mut self, pcm: impl Into<Vec<f32>>) -> Vec<Vec<f32>> {
@@ -261,7 +274,7 @@ impl Chunker {
     /// more is pushed after.
     pub fn finish(&mut self) -> Vec<Vec<f32>> {
         let mut chunks = Vec::new();
-        if !self.uncut && self.len - self.start > MAX_CHUNK_SAMPLES {
+        if self.cuts_at_finish() {
             match self.score(true) {
                 Ok(_) => {
                     let segments = speech_segments(&self.probs, self.frame_samples, self.len);
@@ -423,31 +436,31 @@ mod tests {
     }
 
     #[test]
-    fn cuts_prefer_long_pauses_near_30s() {
+    fn cuts_prefer_long_pauses_near_15s() {
         assert!(
-            plan(40.0, &[(20.0, 21.0)]).is_empty(),
-            "40 s or less is never cut"
+            plan(20.0, &[(10.0, 11.0)]).is_empty(),
+            "20 s or less is never cut"
         );
-        // A 1 s pause at 28-29 s beats a short one right at 30 s; 41.5 s
+        // A 1 s pause at 13-14 s beats a short one right at 15 s; 21.5 s
         // remain, so cut again.
         assert_eq!(
-            plan(70.0, &[(28.0, 29.0), (30.0, 30.2), (55.0, 56.0)]),
-            vec![28.5, 55.5]
+            plan(35.0, &[(13.0, 14.0), (15.0, 15.2), (28.0, 29.0)]),
+            vec![13.5, 28.5]
         );
-        // Without any pause, cuts are hard 40 s ones.
-        assert_eq!(plan(100.0, &[]), vec![40.0, 80.0]);
+        // Without any pause, cuts are hard 20 s ones.
+        assert_eq!(plan(50.0, &[]), vec![20.0, 40.0]);
         // A pause under 5 s in is never used.
-        assert_eq!(plan(60.0, &[(2.0, 3.0)]), vec![40.0]);
+        assert_eq!(plan(30.0, &[(2.0, 3.0)]), vec![20.0]);
     }
 
     #[test]
     fn cuts_avoid_leaving_a_short_last_chunk() {
-        // The pause at 38 s would leave 4 s, so the weaker one at 10 s wins.
-        assert_eq!(plan(42.0, &[(9.8, 10.2), (37.5, 38.5)]), vec![10.0]);
-        // Without a pause, a short rest is split evenly instead of cut at 40 s.
-        assert_eq!(plan(84.0, &[]), vec![40.0, 62.0]);
+        // The pause at 18 s would leave 4 s, so the weaker one at 10 s wins.
+        assert_eq!(plan(22.0, &[(9.8, 10.2), (17.5, 18.5)]), vec![10.0]);
+        // Without a pause, a short rest is split evenly instead of cut at 20 s.
+        assert_eq!(plan(44.0, &[]), vec![20.0, 32.0]);
         // A pause that leaves a short rest still beats cutting mid-speech.
-        assert_eq!(plan(40.5, &[(38.8, 39.2)]), vec![39.0]);
+        assert_eq!(plan(20.5, &[(18.8, 19.2)]), vec![19.0]);
     }
 
     #[test]
@@ -534,9 +547,9 @@ mod tests {
         probs.iter().flat_map(|&p| [p; FRAME]).collect()
     }
 
-    /// 100 s of audio, with pauses at 29-30 s and 58-59 s.
+    /// 50 s of audio, with pauses at 14-15 s and 28-29 s.
     fn long_clip() -> Vec<f32> {
-        clip(&probs_with_pauses(100.0, &[(29.0, 30.0), (58.0, 59.0)]))
+        clip(&probs_with_pauses(50.0, &[(14.0, 15.0), (28.0, 29.0)]))
     }
 
     #[test]
@@ -547,8 +560,8 @@ mod tests {
         let (mut once, _) = chunker();
         let mut offline = once.push(&pcm[..]);
         offline.extend(once.finish());
-        // The pauses' midpoints, then the 41.5 s left split evenly.
-        assert_eq!(cuts(&offline), vec![29.5, 58.5, 79.3]);
+        // The pauses' midpoints, then the 21.5 s left split evenly.
+        assert_eq!(cuts(&offline), vec![14.5, 28.5, 39.3]);
 
         // Pieces that split frames, as the recorder's do.
         let (mut chunker, counts) = chunker();
@@ -556,7 +569,7 @@ mod tests {
         for piece in pcm.chunks(FRAME * 3 + 7) {
             live.extend(chunker.push(piece));
         }
-        // A cut is made whenever more than 45 s is waiting: 2 of the 4 chunks
+        // A cut is made whenever more than 25 s is waiting: 2 of the 4 chunks
         // before the end.
         assert_eq!(live.len(), 2, "chunks are ready while audio still arrives");
         live.extend(chunker.finish());
@@ -573,10 +586,10 @@ mod tests {
 
     #[test]
     fn live_cuts_wait_for_a_pause_to_end() {
-        // At 45 s the pause so far is 34-45 s, a cut at 39.5 s; the whole
-        // pause's midpoint, 42 s, is out of reach, so the plan cuts at 40 s.
-        let pcm = clip(&probs_with_pauses(90.0, &[(34.0, 50.0)]));
-        let planned = vec![s(40.0), s(40.0), pcm.len() - s(80.0)];
+        // At 25 s the pause so far is 14-25 s, a cut at 19.5 s; the whole
+        // pause's midpoint, 22 s, is out of reach, so the plan cuts at 20 s.
+        let pcm = clip(&probs_with_pauses(50.0, &[(14.0, 30.0)]));
+        let planned = vec![s(20.0), s(20.0), pcm.len() - s(40.0)];
 
         let (mut chunker, _) = chunker();
         let mut live = Vec::new();
@@ -589,7 +602,7 @@ mod tests {
 
     #[test]
     fn audio_that_is_one_chunk_never_loads_a_vad() {
-        let probs = probs_with_pauses(40.0, &[(20.0, 21.0)]);
+        let probs = probs_with_pauses(20.0, &[(10.0, 11.0)]);
         let pcm = clip(&probs);
         let (mut chunker, counts) = chunker();
         for frame in pcm.chunks(FRAME) {
@@ -610,7 +623,7 @@ mod tests {
         }
         assert_eq!(chunks.len(), 1);
         chunks.extend(chunker.finish());
-        assert_eq!(cuts(&chunks), vec![29.5]);
+        assert_eq!(cuts(&chunks), vec![14.5]);
         assert_eq!(chunks.concat(), pcm, "no audio lost");
     }
 }

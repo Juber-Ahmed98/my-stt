@@ -33,7 +33,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
-use transcribe_cpp::{Backend, RunOptions, Task, Transcript};
+use transcribe_cpp::{Backend, RunOptions, Task, Transcript, TranscriptStyle};
 
 mod chunked;
 mod job;
@@ -116,6 +116,9 @@ enum StreamCmd {
     },
     Cancel,
 }
+
+/// No audio for this long means the user paused.
+const DRAFT_PAUSE: Duration = Duration::from_millis(150);
 
 type StreamFinalizeReply = Result<Option<RunOutcome>, EngineError>;
 
@@ -898,7 +901,29 @@ impl TranscriptionManager {
         };
         self.touch_activity();
 
-        while let Ok(cmd) = rx.recv() {
+        loop {
+            // Drafts only when every command so far is handled, so they never
+            // hold up audio or a finalize that is already waiting.
+            let cmd = match rx.try_recv() {
+                Ok(cmd) => cmd,
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => {
+                    session.draft(false);
+                    // Silence is cut before it gets here, so no audio for a
+                    // moment means the user paused.
+                    match rx.recv_timeout(DRAFT_PAUSE) {
+                        Ok(cmd) => cmd,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            session.draft(true);
+                            match rx.recv() {
+                                Ok(cmd) => cmd,
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                }
+            };
             match cmd {
                 StreamCmd::Feed(pcm) => {
                     // Audio queued ahead of a cancel is dropped, not decoded.
@@ -1379,6 +1404,14 @@ fn run_setup(info: &LoadedInfo, settings: &AppSettings, language: LanguageDecisi
         language: run_plan.language,
         target_language: run_plan.target_language,
         vocabulary: vocabulary_for_model(info.supports_vocabulary, &settings.custom_words),
+        // The model hears what was a filler or a false start; the word list
+        // that runs afterwards only sees text.
+        transcript_style: if info.supports_transcript_style && settings.filler_word_removal_enabled
+        {
+            TranscriptStyle::Clean
+        } else {
+            TranscriptStyle::Default
+        },
         ..Default::default()
     };
 
