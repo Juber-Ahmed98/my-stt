@@ -627,6 +627,10 @@
           "traditionalTw": "번체 (대만)",
           "traditionalHk": "번체 (홍콩)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "시작한 곳에 붙여넣기",
+        "description": "다른 창으로 전환했더라도 받아쓰기를 시작한 창에 텍스트를 넣습니다"
       }
     },
     "postProcessing": {

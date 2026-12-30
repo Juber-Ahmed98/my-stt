@@ -627,6 +627,10 @@
           "traditionalTw": "Hagyományos (Tajvan)",
           "traditionalHk": "Hagyományos (Hongkong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Beillesztés a kezdés helyén",
+        "description": "A szöveget abba az ablakba illeszti, ahol a diktálást kezdte, akkor is, ha közben másikra váltott"
       }
     },
     "postProcessing": {

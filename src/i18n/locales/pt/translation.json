@@ -627,6 +627,10 @@
           "traditionalTw": "Tradicional (Taiwan)",
           "traditionalHk": "Tradicional (Hong Kong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Colar Onde Começou",
+        "description": "Coloca o texto na janela onde começou a ditar, mesmo que tenha mudado para outra"
       }
     },
     "postProcessing": {

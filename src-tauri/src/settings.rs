@@ -501,6 +501,9 @@ pub struct AppSettings {
     pub mute_while_recording: bool,
     #[serde(default)]
     pub append_trailing_space: bool,
+    /// Paste into the window the dictation started in, not the current one.
+    #[serde(default)]
+    pub paste_where_started: bool,
     #[serde(default = "default_app_language")]
     pub app_language: String,
     #[serde(default = "default_theme")]
@@ -1052,6 +1055,7 @@ pub fn get_default_settings() -> AppSettings {
         post_process_selected_prompt_id: None,
         mute_while_recording: false,
         append_trailing_space: false,
+        paste_where_started: false,
         app_language: default_app_language(),
         theme: default_theme(),
         experimental_enabled: false,

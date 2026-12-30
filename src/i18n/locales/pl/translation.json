@@ -627,6 +627,10 @@
           "traditionalTw": "Tradycyjne (Tajwan)",
           "traditionalHk": "Tradycyjne (Hongkong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Wklej tam, gdzie zaczęto",
+        "description": "Umieszcza tekst w oknie, w którym rozpoczęto dyktowanie, nawet po przejściu do innego"
       }
     },
     "postProcessing": {

@@ -627,6 +627,10 @@
           "traditionalTw": "Traditional (Taiwan)",
           "traditionalHk": "Traditional (Hong Kong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Paste Where You Started",
+        "description": "Put the text in the window where you started dictating, even if you have switched to another one"
       }
     },
     "postProcessing": {

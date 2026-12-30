@@ -627,6 +627,10 @@
           "traditionalTw": "Traditionell (Taiwan)",
           "traditionalHk": "Traditionell (Hongkong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Am Startort einfügen",
+        "description": "Text in das Fenster einfügen, in dem das Diktat begonnen wurde, auch nach einem Fensterwechsel"
       }
     },
     "postProcessing": {

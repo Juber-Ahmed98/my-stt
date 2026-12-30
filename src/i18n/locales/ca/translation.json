@@ -627,6 +627,10 @@
           "traditionalTw": "Tradicional (Taiwan)",
           "traditionalHk": "Tradicional (Hong Kong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Enganxa on has començat",
+        "description": "Posa el text a la finestra on has començat a dictar, encara que hagis canviat a una altra"
       }
     },
     "postProcessing": {

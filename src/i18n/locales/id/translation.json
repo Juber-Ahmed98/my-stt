@@ -627,6 +627,10 @@
           "traditionalTw": "Tradisional (Taiwan)",
           "traditionalHk": "Tradisional (Hong Kong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Tempel di Tempat Anda Memulai",
+        "description": "Letakkan teks di jendela tempat Anda mulai mendikte, meskipun Anda sudah beralih ke jendela lain"
       }
     },
     "postProcessing": {

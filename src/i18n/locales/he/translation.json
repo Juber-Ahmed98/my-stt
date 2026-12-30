@@ -627,6 +627,10 @@
           "traditionalTw": "מסורתית (טייוואן)",
           "traditionalHk": "מסורתית (הונג קונג)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "הדבקה במקום שבו התחלת",
+        "description": "הצבת הטקסט בחלון שבו התחלת להכתיב, גם אם עברת לחלון אחר"
       }
     },
     "postProcessing": {

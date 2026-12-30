@@ -627,6 +627,10 @@
           "traditionalTw": "繁體（臺灣）",
           "traditionalHk": "繁體（香港）"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "貼到開始位置",
+        "description": "即使已切換到其他視窗，也將文字放入開始聽寫時的視窗"
       }
     },
     "postProcessing": {

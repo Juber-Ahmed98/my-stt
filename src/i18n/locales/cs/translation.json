@@ -627,6 +627,10 @@
           "traditionalTw": "Tradiční (Tchaj-wan)",
           "traditionalHk": "Tradiční (Hongkong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Vložit tam, kde jste začali",
+        "description": "Vloží text do okna, ve kterém jste začali diktovat, i když jste přešli do jiného"
       }
     },
     "postProcessing": {

@@ -627,6 +627,10 @@
           "traditionalTw": "Geleneksel (Tayvan)",
           "traditionalHk": "Geleneksel (Hong Kong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Başladığınız Yere Yapıştır",
+        "description": "Başka bir pencereye geçmiş olsanız bile metni dikteye başladığınız pencereye koyar"
       }
     },
     "postProcessing": {

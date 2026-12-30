@@ -1,4 +1,5 @@
 use crate::input::{self, EnigoState};
+use crate::paste_target::PasteTarget;
 #[cfg(target_os = "linux")]
 use crate::settings::TypingTool;
 use crate::settings::{get_settings, AppSettings, AutoSubmitKey, ClipboardHandling, PasteMethod};
@@ -899,8 +900,21 @@ fn sends_keys(paste_method: PasteMethod) -> bool {
 
 /// Pastes `text` into the focused app. Call from a worker thread, never the main
 /// thread: it sleeps between steps (input injection hops via `with_enigo`).
-pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
+///
+/// With a `target`, the text goes to that window instead.
+pub fn paste(
+    text: String,
+    app_handle: AppHandle,
+    target: Option<PasteTarget>,
+) -> Result<PasteOutcome, String> {
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    match target {
+        Some(target) => target.paste(|| paste_in_focused_window(text, app_handle)),
+        None => paste_in_focused_window(text, app_handle),
+    }
+}
+
+fn paste_in_focused_window(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let settings = get_settings(&app_handle);
 
     // Windows drops the keystrokes Handy sends to an elevated window and may

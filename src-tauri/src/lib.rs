@@ -19,6 +19,7 @@ mod managers;
 mod memory;
 mod notices;
 mod overlay;
+mod paste_target;
 mod paste_tx;
 pub mod portable;
 #[cfg(target_os = "linux")]
@@ -222,6 +223,7 @@ fn initialize_core_logic(app_handle: &AppHandle) {
 
     // Add managers to Tauri's managed state
     app_handle.manage(recording_manager.clone());
+    recording_manager.keep_microphone_ready();
     app_handle.manage(model_manager.clone());
     app_handle.manage(transcription_manager.clone());
     app_handle.manage(history_manager.clone());
@@ -759,6 +761,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::resume_all_bindings,
             shortcut::change_mute_while_recording_setting,
             shortcut::change_append_trailing_space_setting,
+            shortcut::change_paste_where_started_setting,
             shortcut::change_lazy_stream_close_setting,
             shortcut::change_vad_enabled_setting,
             shortcut::change_long_form_chunking_setting,

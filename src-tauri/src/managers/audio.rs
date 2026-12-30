@@ -393,9 +393,21 @@ enum VadSlot {
     },
 }
 
+/// What a microphone is opened with.
+#[derive(Clone, Debug, PartialEq)]
+struct MicrophoneRequest {
+    /// `None` is the system default.
+    device: Option<String>,
+    channel: Option<u16>,
+    take_headset: bool,
+    frames_per_chunk: usize,
+}
+
 /// An open microphone: the stream is running whether or not it is recording.
 struct OpenMicrophone {
     recorder: Recorder<CaptureSink>,
+    /// What it was opened for.
+    request: MicrophoneRequest,
     /// Set when this recorder fails. Its own flag, so a failure handler that
     /// runs late can't mark a replacement recorder failed.
     failed: Arc<AtomicBool>,
@@ -404,6 +416,16 @@ struct OpenMicrophone {
 impl OpenMicrophone {
     fn needs_reopen(&self) -> bool {
         self.failed.load(Ordering::Acquire)
+    }
+
+    /// Whether it still is what `request` asks for. The system default may
+    /// have moved to another device since it was opened.
+    fn serves(&self, request: &MicrophoneRequest) -> bool {
+        !self.needs_reopen()
+            && self.request == *request
+            && (request.device.is_some()
+                || handy_recorder::default_input_device_id().as_deref()
+                    == Some(self.recorder.info().device.id.as_str()))
     }
 }
 
@@ -494,61 +516,62 @@ fn create_capture_vad(
     ))
 }
 
-/// 16 kHz mono in VAD-frame chunks, from `device` (`None`: the system
-/// default). `channel` picks one zero-based input channel; `None` averages
-/// them all.
-fn microphone_config(
-    device: Option<String>,
-    channel: Option<u16>,
-    take_headset: bool,
-    frames_per_chunk: usize,
-) -> RecorderConfig {
+/// The recorder settings for `request`: 16 kHz, in the detector's frame size.
+/// Its channel is one zero-based input channel; `None` averages them all.
+fn microphone_config(request: &MicrophoneRequest, start_paused: bool) -> RecorderConfig {
     RecorderConfig {
-        device,
-        channels: channel.map_or(Channels::MixToMono, Channels::Only),
-        frames_per_chunk: Some(frames_per_chunk),
-        take_headset,
+        device: request.device.clone(),
+        channels: request.channel.map_or(Channels::MixToMono, Channels::Only),
+        frames_per_chunk: Some(request.frames_per_chunk),
+        take_headset: request.take_headset,
+        start_paused,
         ..RecorderConfig::speech()
     }
 }
 
-fn open_microphone(config: RecorderConfig) -> Result<OpenMicrophone, handy_recorder::Error> {
+/// Opens with the selected channel, or averages all channels if the device
+/// doesn't have it (a different microphone than the one it was chosen on).
+/// `start_paused` connects the microphone but leaves it off.
+fn open_microphone(
+    request: &MicrophoneRequest,
+    start_paused: bool,
+) -> Result<OpenMicrophone, handy_recorder::Error> {
     let failed = Arc::new(AtomicBool::new(false));
-    let recorder = Recorder::open_with_failure_handler(config, {
+    let open = |config| {
         let failed = Arc::clone(&failed);
         // handy-recorder logs the failure. The stream is rebuilt on the next
         // start; a recording in progress keeps the audio captured before it.
-        move |_| failed.store(true, Ordering::Release)
-    })?;
-    Ok(OpenMicrophone { recorder, failed })
-}
-
-/// Opens with the selected channel, or averages all channels if the device
-/// doesn't have it (a different microphone than the one it was chosen on).
-fn open_microphone_on_channel(
-    device: Option<String>,
-    channel: Option<u16>,
-    take_headset: bool,
-    frames_per_chunk: usize,
-) -> Result<OpenMicrophone, handy_recorder::Error> {
-    match open_microphone(microphone_config(
-        device.clone(),
-        channel,
-        take_headset,
-        frames_per_chunk,
-    )) {
+        Recorder::open_with_failure_handler(config, move |_| failed.store(true, Ordering::Release))
+    };
+    let recorder = match open(microphone_config(request, start_paused)) {
         Err(error) if error.kind() == ErrorKind::InvalidChannel => {
             warn!("{error}; averaging all input channels instead");
-            open_microphone(microphone_config(
-                device,
-                None,
-                take_headset,
-                frames_per_chunk,
-            ))
+            open(RecorderConfig {
+                channels: Channels::MixToMono,
+                ..microphone_config(request, start_paused)
+            })
         }
         result => result,
-    }
+    }?;
+    Ok(OpenMicrophone {
+        recorder,
+        request: request.clone(),
+        failed,
+    })
 }
+
+/// Keep the on-demand microphone connected but off between recordings. Only
+/// on Windows, where connecting takes 0.2 to 0.7 seconds and a stopped stream
+/// doesn't count as using the microphone.
+const KEEP_MICROPHONE_READY: bool = cfg!(windows);
+
+/// How long a ready microphone gets to deliver audio before it's reopened.
+const READY_AUDIO_WAIT: Duration = Duration::from_millis(400);
+
+/// How often the ready microphone is checked, and how long to leave it after
+/// it couldn't be connected.
+const READY_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+const READY_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 /* ──────────────────────────────────────────────────────────────── */
 
@@ -578,6 +601,9 @@ pub struct AudioRecordingManager {
     app_handle: tauri::AppHandle,
 
     recorder: Arc<Mutex<Option<OpenMicrophone>>>,
+    /// Connected but off, so the next recording starts without the wait.
+    /// Locked only while holding `is_open`.
+    ready: Arc<Mutex<Option<OpenMicrophone>>>,
     vad: Arc<Mutex<VadSlot>>,
     /// Zero-based input channel to record, or `None` to average them all.
     /// Held here rather than read from settings, which are persisted only
@@ -643,6 +669,7 @@ impl AudioRecordingManager {
             app_handle: app.clone(),
 
             recorder: Arc::new(Mutex::new(None)),
+            ready: Arc::new(Mutex::new(None)),
             vad: Arc::new(Mutex::new(VadSlot::Unloaded)),
             selected_channel: Arc::new(Mutex::new(settings.selected_channel)),
             airpods_mode: Arc::new(AtomicBool::new(settings.airpods_mode)),
@@ -971,31 +998,26 @@ impl AudioRecordingManager {
         let frames_per_chunk = self.vad_frame_samples()?;
         let vad_elapsed = vad_started.elapsed();
 
-        let channel = *self.selected_channel.lock().unwrap();
-        let take_headset = self.airpods_mode.load(Ordering::Acquire);
+        let mut request = self.microphone_request(&resolution, frames_per_chunk);
         let open_started = Instant::now();
-        let microphone = match open_microphone_on_channel(
-            resolution.device.clone(),
-            channel,
-            take_headset,
-            frames_per_chunk,
-        ) {
-            Err(first_err) if resolution.from_cache => {
-                // The cached device ID may have gone stale (unplugged).
-                // Re-resolve from a fresh enumeration and retry once before
-                // surfacing the error.
-                warn!("Recorder open failed ({first_err}); re-resolving device and retrying once");
-                self.invalidate_device_cache();
-                resolution = self.resolve_microphone_device(&settings);
-                open_microphone_on_channel(
-                    resolution.device.clone(),
-                    channel,
-                    take_headset,
-                    frames_per_chunk,
-                )
-            }
-            result => result,
-        }?;
+        let microphone = match self.take_ready_microphone(&request) {
+            Some(microphone) => microphone,
+            None => match open_microphone(&request, false) {
+                Err(first_err) if resolution.from_cache => {
+                    // The cached device ID may have gone stale (unplugged).
+                    // Re-resolve from a fresh enumeration and retry once before
+                    // surfacing the error.
+                    warn!(
+                        "Recorder open failed ({first_err}); re-resolving device and retrying once"
+                    );
+                    self.invalidate_device_cache();
+                    resolution = self.resolve_microphone_device(&settings);
+                    request.device = resolution.device.clone();
+                    open_microphone(&request, false)
+                }
+                result => result,
+            }?,
+        };
         debug!(
             "mic stream breakdown: device_resolve={:?} vad_ensure={:?} open={:?}",
             resolve_elapsed,
@@ -1036,23 +1058,129 @@ impl AudioRecordingManager {
 
         let microphone = self.recorder.lock().unwrap().take();
         if let Some(microphone) = microphone {
-            self.close_microphone(microphone);
+            self.release_microphone(microphone);
         }
 
         *open_flag = false;
         debug!("Microphone stream stopped");
     }
 
+    fn microphone_request(
+        &self,
+        resolution: &MicrophoneResolution,
+        frames_per_chunk: usize,
+    ) -> MicrophoneRequest {
+        MicrophoneRequest {
+            device: resolution.device.clone(),
+            channel: *self.selected_channel.lock().unwrap(),
+            take_headset: self.airpods_mode.load(Ordering::Acquire),
+            frames_per_chunk,
+        }
+    }
+
+    /// Turns the ready microphone on, if it's still the right one and audio
+    /// comes. Otherwise closes it, and the caller opens a new one.
+    fn take_ready_microphone(&self, request: &MicrophoneRequest) -> Option<OpenMicrophone> {
+        let microphone = self.ready.lock().unwrap().take()?;
+        if microphone.serves(request) {
+            match microphone.recorder.resume(READY_AUDIO_WAIT) {
+                Ok(true) => {
+                    debug!("Using the microphone that was kept ready");
+                    return Some(microphone);
+                }
+                Ok(false) => warn!("The ready microphone delivers no audio; reopening"),
+                Err(e) => warn!("The ready microphone can't run ({e}); reopening"),
+            }
+        } else {
+            debug!("The ready microphone is out of date; reopening");
+        }
+        self.close_microphone(microphone);
+        None
+    }
+
+    /// Turns the microphone off, keeping it connected for the next recording
+    /// where that's supported.
+    fn release_microphone(&self, microphone: OpenMicrophone) {
+        self.discard_recording(&microphone);
+        if !KEEP_MICROPHONE_READY || microphone.needs_reopen() {
+            return self.close_microphone(microphone);
+        }
+        if let Err(e) = microphone.recorder.pause() {
+            warn!("Couldn't keep the microphone ready: {e}");
+            return self.close_microphone(microphone);
+        }
+        let previous = self.ready.lock().unwrap().replace(microphone);
+        if let Some(previous) = previous {
+            self.close_microphone(previous);
+        }
+    }
+
+    /// Keeps a microphone ready from launch on, replacing it when the default
+    /// or selected microphone changes or its connection dies.
+    pub fn keep_microphone_ready(self: &Arc<Self>) {
+        if !KEEP_MICROPHONE_READY {
+            return;
+        }
+        let manager = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            while let Some(manager) = manager.upgrade() {
+                let wait = match manager.refresh_ready_microphone() {
+                    Ok(()) => READY_CHECK_INTERVAL,
+                    Err(e) => {
+                        debug!("No microphone to keep ready: {e}");
+                        READY_RETRY_INTERVAL
+                    }
+                };
+                drop(manager);
+                std::thread::sleep(wait);
+            }
+        });
+    }
+
+    fn refresh_ready_microphone(&self) -> Result<(), anyhow::Error> {
+        // Held throughout, so a recording that starts meanwhile uses this
+        // connection instead of making a second one.
+        let is_open = self.is_open.lock().unwrap();
+        if *is_open || !matches!(*self.mode.lock().unwrap(), MicrophoneMode::OnDemand) {
+            return Ok(());
+        }
+        let resolution = self.resolve_microphone_device(&get_settings(&self.app_handle));
+        let request = self.microphone_request(&resolution, self.vad_frame_samples()?);
+        let mut ready = self.ready.lock().unwrap();
+        if ready.as_ref().is_some_and(|m| m.serves(&request)) {
+            return Ok(());
+        }
+        if let Some(outdated) = ready.take() {
+            self.close_microphone(outdated);
+        }
+        let started = Instant::now();
+        let opened = open_microphone(&request, true);
+        if opened.is_err() {
+            // The cached device ID may be stale; look it up again next time.
+            self.invalidate_device_cache();
+        }
+        *ready = Some(opened?);
+        debug!(
+            "Microphone kept ready, connected in {:?}",
+            started.elapsed()
+        );
+        Ok(())
+    }
+
     /// Closes a microphone, first discarding any recording on it (its
     /// detector comes back).
     fn close_microphone(&self, microphone: OpenMicrophone) {
-        let mut is_recording = self.is_recording.lock().unwrap();
-        if *is_recording {
-            let _ = self.collect_recording(&microphone);
-            *is_recording = false;
-        }
+        self.discard_recording(&microphone);
         if let Err(e) = microphone.recorder.close() {
             warn!("Closing the microphone failed: {e}");
+        }
+    }
+
+    fn discard_recording(&self, microphone: &OpenMicrophone) {
+        let mut is_recording = self.is_recording.lock().unwrap();
+        if *is_recording {
+            let _ = self.collect_recording(microphone);
+            *is_recording = false;
         }
     }
 
@@ -1514,14 +1642,30 @@ mod tests {
         );
     }
 
+    fn config(
+        device: Option<String>,
+        channel: Option<u16>,
+        take_headset: bool,
+        frames_per_chunk: usize,
+    ) -> RecorderConfig {
+        let request = MicrophoneRequest {
+            device,
+            channel,
+            take_headset,
+            frames_per_chunk,
+        };
+        assert!(microphone_config(&request, true).start_paused);
+        microphone_config(&request, false)
+    }
+
     #[test]
     fn microphone_config_maps_the_selected_channel() {
-        let all = microphone_config(None, None, false, 480);
+        let all = config(None, None, false, 480);
         assert_eq!(all.channels, Channels::MixToMono);
         assert_eq!(all.sample_rate, Some(16_000));
         assert_eq!(all.frames_per_chunk, Some(480));
 
-        let second = microphone_config(Some("id".into()), Some(1), false, 256);
+        let second = config(Some("id".into()), Some(1), false, 256);
         assert_eq!(second.channels, Channels::Only(1));
         assert_eq!(second.device.as_deref(), Some("id"));
         assert_eq!(second.frames_per_chunk, Some(256));
@@ -1529,7 +1673,7 @@ mod tests {
 
     #[test]
     fn microphone_config_takes_the_headset_only_in_airpods_mode() {
-        assert!(!microphone_config(None, None, false, 480).take_headset);
-        assert!(microphone_config(None, None, true, 480).take_headset);
+        assert!(!config(None, None, false, 480).take_headset);
+        assert!(config(None, None, true, 480).take_headset);
     }
 }

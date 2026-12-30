@@ -627,6 +627,10 @@
           "traditionalTw": "繁体（台湾）",
           "traditionalHk": "繁体（香港）"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "粘贴到开始位置",
+        "description": "即使已切换到其他窗口，也将文本放入开始听写时的窗口"
       }
     },
     "postProcessing": {

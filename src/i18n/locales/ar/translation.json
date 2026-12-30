@@ -627,6 +627,10 @@
           "traditionalTw": "تقليدية (تايوان)",
           "traditionalHk": "تقليدية (هونغ كونغ)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "اللصق حيث بدأت",
+        "description": "وضع النص في النافذة التي بدأت الإملاء فيها، حتى لو انتقلت إلى نافذة أخرى"
       }
     },
     "postProcessing": {

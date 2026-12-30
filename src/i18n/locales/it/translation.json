@@ -627,6 +627,10 @@
           "traditionalTw": "Tradizionale (Taiwan)",
           "traditionalHk": "Tradizionale (Hong Kong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Incolla Dove Hai Iniziato",
+        "description": "Inserisce il testo nella finestra in cui hai iniziato a dettare, anche se sei passato a un'altra"
       }
     },
     "postProcessing": {

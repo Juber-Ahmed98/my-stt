@@ -627,6 +627,10 @@
           "traditionalTw": "Traditionelle (Taiwan)",
           "traditionalHk": "Traditionelle (Hongkong)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Indsæt, hvor du startede",
+        "description": "Indsæt teksten i det vindue, hvor du begyndte at diktere, selvom du har skiftet til et andet"
       }
     },
     "postProcessing": {

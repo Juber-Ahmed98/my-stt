@@ -627,6 +627,10 @@
           "traditionalTw": "Phồn thể (Đài Loan)",
           "traditionalHk": "Phồn thể (Hồng Kông)"
         }
+      },
+      "pasteWhereStarted": {
+        "label": "Dán vào nơi bạn bắt đầu",
+        "description": "Đặt văn bản vào cửa sổ nơi bạn bắt đầu đọc, ngay cả khi bạn đã chuyển sang cửa sổ khác"
       }
     },
     "postProcessing": {
