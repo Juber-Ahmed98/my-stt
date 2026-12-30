@@ -703,7 +703,8 @@ impl AudioRecordingManager {
         if let Some(clamshell_microphone) = &settings.clamshell_microphone {
             let clamshell_started = Instant::now();
             let is_clamshell = clamshell::is_clamshell().unwrap_or(false);
-            debug!(
+            // trace, not debug: the ready microphone is checked every few seconds.
+            trace!(
                 "device resolve: clamshell_check={:?} (clamshell={})",
                 clamshell_started.elapsed(),
                 is_clamshell
@@ -726,7 +727,7 @@ impl AudioRecordingManager {
         let desired = self.desired_microphone(settings);
         let (device_name, selected_microphone) = match desired {
             DesiredMicrophone::Default => {
-                debug!("device resolve: no mic configured -> system default");
+                trace!("device resolve: no mic configured -> system default");
                 return MicrophoneResolution {
                     device: None,
                     from_cache: false,
@@ -741,7 +742,7 @@ impl AudioRecordingManager {
         // fails at open, where the caller invalidates and retries fresh.
         if let Some((cached_name, id)) = self.cached_device.lock().unwrap().as_ref() {
             if *cached_name == device_name {
-                debug!("device resolve: cache hit for '{}'", device_name);
+                trace!("device resolve: cache hit for '{}'", device_name);
                 return MicrophoneResolution {
                     device: Some(id.clone()),
                     from_cache: true,
